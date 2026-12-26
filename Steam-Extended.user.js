@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Extended
 // @namespace    steam-extended
-// @version      6.34.12
+// @version      6.34.16
 // @description  Steam Extended: конвертация цен (20 валют, включая RSD) в нативном стиле Steam, алфавитная сортировка в выборе валют, двухстрочные скидки на главной странице с выравниванием по колонкам, сохранение исходной высоты подложек, единая чёрная плашка в наборах, однострочные DLC с флагами у серых цен, адаптивный баннер, чистые цены и двойные скидки без зачёркивания, округление цен, калькулятор в конвертере, экономия в баннере и корзине, расчёт баланса, поддержка SPA-переходов Steam.
 // @author       TheUserIsNotFound
 // @icon         https://store.steampowered.com/favicon.ico
@@ -175,6 +175,22 @@
         'итого'
     ]);
 
+    const CART_REMOVE_LABELS = new Set([
+        'удалить', 'remove', 'вилучити', 'видалити', 'entfernen', 'supprimer', 'retirer',
+        'eliminar', 'quitar', 'rimuovi', 'usuń', 'remover', 'kaldır', '移除', '删除', '刪除',
+        '削除', '제거', 'odebrat', 'odstranit', 'fjern', 'poista', 'ta bort', 'verwijderen',
+        'hapus', 'xóa', 'gỡ bỏ', 'ลบ', 'เอาออก', 'αφαίρεση', 'eltávolítás', 'elimină',
+        'șterge', 'премахване', 'buang', 'alih keluar'
+    ]);
+
+    const CART_ADD_TO_CART_LABELS = new Set([
+        'в корзину', 'добавить в корзину', 'add to cart', 'add to your cart',
+        'до кошика', 'в кошик', 'додати до кошика', 'додати в кошик', 'in den warenkorb',
+        'ajouter au panier', 'añadir al carro', 'agregar al carrito', 'aggiungi al carrello',
+        'dodaj do koszyka', 'adicionar ao carrinho', 'sepete ekle', '添加至购物车',
+        '加入購物車', 'カートに入れる', '장바구니에 추가'
+    ]);
+
     const WALLET_EXTRACT_SELECTORS = [
         '.accountRow.accountBalance .accountData.price',
         '#header_wallet_balance',
@@ -200,6 +216,7 @@
     const MODE_ACTIVE_HTML_CLS  = 'uah2rub-active';
     const MODE_ALL_HTML_CLS     = 'uah2rub-mode-all';
     const HOME_HTML_CLS         = 'uah2rub-home';
+    const COMM_APP_HTML_CLS     = 'uah2rub-comm-app';
     const FLAG_CLASS            = 'uah2rub-flag';
     const SEP_CLASS             = 'uah2rub-sep';
     const HOST_CLASS            = 'uah2rub-host';
@@ -394,23 +411,25 @@
     let clearConverterValues = null;
 
     /* ================= КОНТЕКСТ СТРАНИЦЫ ================= */
-    const isHomePage     = () => location.hostname === 'store.steampowered.com' && (location.pathname === '/' || location.pathname === '');
-    const isAddFundsPage = () => location.hostname === 'store.steampowered.com' && location.pathname.startsWith('/steamaccount/addfunds');
-    const isAccountPage  = () => location.hostname === 'store.steampowered.com' && location.pathname.startsWith('/account');
-    const isCartPage     = () => location.hostname === 'store.steampowered.com' && location.pathname.startsWith('/cart');
-    const isMarketPage   = () => location.hostname === 'steamcommunity.com' && location.pathname.startsWith('/market');
-    const isBundleOrSubPage = () => location.hostname === 'store.steampowered.com' && (
+    const isHomePage         = () => location.hostname === 'store.steampowered.com' && (location.pathname === '/' || location.pathname === '');
+    const isAddFundsPage     = () => location.hostname === 'store.steampowered.com' && location.pathname.startsWith('/steamaccount/addfunds');
+    const isAccountPage      = () => location.hostname === 'store.steampowered.com' && location.pathname.startsWith('/account');
+    const isCartPage         = () => location.hostname === 'store.steampowered.com' && location.pathname.startsWith('/cart');
+    const isMarketPage       = () => location.hostname === 'steamcommunity.com' && location.pathname.startsWith('/market');
+    const isCommunityAppPage = () => location.hostname === 'steamcommunity.com' && location.pathname.startsWith('/app/');
+    const isBundleOrSubPage  = () => location.hostname === 'store.steampowered.com' && (
         location.pathname.startsWith('/bundle/') ||
         location.pathname.startsWith('/sub/') ||
         !!(document.body && document.body.classList.contains('sub'))
     );
 
     /* ================= СТИЛИ ================= */
-    const ORIG_VIS_SEL    = '.discount_original_price:not(.' + ORIG_HIDDEN_CLS + ')';
-    const MODE_ACTIVE_SEL = 'html.' + MODE_ACTIVE_HTML_CLS;
-    const MODE_ALL_SEL    = 'html.' + MODE_ALL_HTML_CLS;
-    const HOME_ALL_SEL    = MODE_ALL_SEL + '.' + HOME_HTML_CLS;
-    const BUNDLE_ITEM_SEL = ':is(.bundle_package_item, body.sub .tab_item.tablet_list_item)';
+    const ORIG_VIS_SEL        = '.discount_original_price:not(.' + ORIG_HIDDEN_CLS + ')';
+    const MODE_ACTIVE_SEL     = 'html.' + MODE_ACTIVE_HTML_CLS;
+    const MODE_ALL_SEL        = 'html.' + MODE_ALL_HTML_CLS;
+    const HOME_ALL_SEL        = MODE_ALL_SEL + '.' + HOME_HTML_CLS;
+    const COMM_APP_ACTIVE_SEL = MODE_ACTIVE_SEL + '.' + COMM_APP_HTML_CLS;
+    const BUNDLE_ITEM_SEL     = ':is(.bundle_package_item, body.sub .tab_item.tablet_list_item)';
 
     const style = document.createElement('style');
     style.textContent =
@@ -425,6 +444,36 @@
         /* Растяжение подложек строго по ширине без переноса валют на новые строки */
         MODE_ACTIVE_SEL + ' :is(.discount_prices, .tab_item_discount, .search_discount_block, .col.search_price){' +
         'white-space:nowrap !important;width:auto !important;max-width:none !important;}' +
+
+        /* Центр сообщества (steamcommunity.com/app/...): растяжение плашки цены и адаптивный сдвиг кнопки магазина */
+        COMM_APP_ACTIVE_SEL + ' .apphub_StoreInfoHeader:has(.apphub_StorePrice){' +
+        'height:auto !important;overflow:visible !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StoreAppData:has(.apphub_StorePrice){' +
+        'display:flex !important;flex-wrap:wrap !important;align-items:center !important;gap:6px 10px !important;' +
+        'width:auto !important;max-width:100% !important;height:auto !important;min-height:0 !important;overflow:visible !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StorePrice{' +
+        'display:inline-flex !important;align-items:stretch !important;position:static !important;float:none !important;' +
+        'flex:0 0 auto !important;width:auto !important;min-width:0 !important;max-width:100% !important;' +
+        'height:auto !important;min-height:32px !important;margin:0 !important;overflow:visible !important;box-sizing:border-box !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StorePrice:not(:has(.discount_prices)){' +
+        'align-items:center !important;padding:0 8px !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StorePrice > .discount_pct{' +
+        'display:inline-flex !important;align-items:center !important;justify-content:center !important;' +
+        'position:static !important;float:none !important;flex:0 0 auto !important;width:auto !important;' +
+        'height:auto !important;line-height:1 !important;padding:0 6px !important;margin:0 !important;box-sizing:border-box !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StorePrice > .discount_prices{' +
+        'display:inline-flex !important;flex-direction:column !important;align-items:flex-end !important;justify-content:center !important;' +
+        'position:static !important;float:none !important;flex:0 0 auto !important;width:auto !important;min-width:0 !important;max-width:none !important;' +
+        'height:auto !important;padding:2px 8px !important;margin:0 !important;overflow:visible !important;box-sizing:border-box !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StorePrice .discount_original_price{' +
+        'position:static !important;float:none !important;width:auto !important;max-width:none !important;' +
+        'margin:0 !important;padding:0 !important;line-height:1.15 !important;text-align:right !important;white-space:nowrap !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StorePrice .discount_final_price{' +
+        'position:static !important;float:none !important;width:auto !important;max-width:none !important;' +
+        'margin:0 !important;padding:0 !important;line-height:1.2 !important;text-align:right !important;white-space:nowrap !important;}' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StoreAppData:has(.apphub_StorePrice) > #app_header_view_store_page_btn, ' +
+        COMM_APP_ACTIVE_SEL + ' .apphub_StoreAppData:has(.apphub_StorePrice) > a.btnv6_blue_hoverfade{' +
+        'position:static !important;float:none !important;flex:0 0 auto !important;margin:0 !important;white-space:nowrap !important;}' +
 
         /* Поколоночное выравнивание серых цен над значениями валют в двухстрочных скидках (режим «Всегда») */
         '.' + ALIGN_ORIG_CLS + ' > .' + ITEM_CLASS + ', .' + ALIGN_FINAL_CLS + ' > .' + ITEM_CLASS + '{' +
@@ -1142,6 +1191,7 @@
         document.documentElement.classList.toggle(MODE_ACTIVE_HTML_CLS, isActive);
         document.documentElement.classList.toggle(MODE_ALL_HTML_CLS, isModeAll);
         document.documentElement.classList.toggle(HOME_HTML_CLS, isHomePage());
+        document.documentElement.classList.toggle(COMM_APP_HTML_CLS, isCommunityAppPage());
     }
 
     function syncActiveCurrencyLists() {
@@ -1590,7 +1640,7 @@
 
     function findDiscountHoverHost(styleTarget, origEl = styleTarget) {
         if (!styleTarget) return null;
-        const classic = styleTarget.closest('.discount_block, .tab_item_discount') || styleTarget.closest('.discount_prices');
+        const classic = styleTarget.closest('.discount_block, .tab_item_discount, .apphub_StorePrice') || styleTarget.closest('.discount_prices');
         if (classic) return classic;
 
         let cur = styleTarget.parentElement;
@@ -2360,7 +2410,7 @@
                 continue;
             }
             let h = 0;
-            const block = box.closest('.discount_block, .tab_item_discount');
+            const block = box.closest('.discount_block, .tab_item_discount, .apphub_StorePrice');
             const pct = block && block.querySelector('.discount_pct');
             if (pct) {
                 try {
@@ -3510,7 +3560,7 @@
         if (!el || !el.isConnected) return true;
         const start = getPriceStyleTarget(el).parentElement;
         let cur = start;
-        for (let i = 0; i < 6 && cur && cur !== document.body; i++, cur = cur.parentElement) {
+        for (let i = 0; i < 12 && cur && cur !== document.body; i++, cur = cur.parentElement) {
             if (cur.classList && cur.classList.contains(ORIG_HIDDEN_CLS)) continue;
             try {
                 const cs = getComputedStyle(cur);
@@ -3690,17 +3740,15 @@
         return [document.querySelector('[role="main"], #responsive_page_template_content') || document.body];
     }
 
-    function extractCartItemQuantity(itemContainer, totalRow) {
-        if (!itemContainer) return 1;
-
-        // Расширяем поиск до карточки позиции (учитывая высокие строки подарков)
+    function findCartItemCard(itemContainer, totalRow) {
+        if (!itemContainer) return null;
         let card = itemContainer;
         let cur = itemContainer.parentElement;
-        for (let depth = 0; depth < 3 && cur && cur !== document.body; depth++, cur = cur.parentElement) {
-            if (cur.contains(totalRow)) break;
+        for (let depth = 0; depth < 8 && cur && cur !== document.body; depth++, cur = cur.parentElement) {
+            if (cur.contains(totalRow) || cur.matches(CART_NON_ITEM_SELECTORS)) break;
             let r;
             try { r = cur.getBoundingClientRect(); } catch (e) { break; }
-            if (r.height > 320) break;
+            if (r.height > 420 || r.width > 1200) break;
 
             const finals = cur.querySelectorAll('[data-uah2rub-orig="0"]');
             let visibleFinals = 0;
@@ -3712,6 +3760,45 @@
             if (visibleFinals > 1) break;
             card = cur;
         }
+        return card;
+    }
+
+    function isCartItemCard(card) {
+        if (!card || !card.isConnected) return false;
+        let hasRemove = false;
+
+        const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+                const p = node.parentElement;
+                if (!p || SKIP_TAGS.has(p.tagName) || isOwnNode(p) || isInsideOwnContainer(p) || isAriaDiscountLabel(p)) {
+                    return NodeFilter.FILTER_REJECT;
+                }
+                const txt = (node.nodeValue || '').trim();
+                if (!txt || txt.length > 36) return NodeFilter.FILTER_SKIP;
+                return NodeFilter.FILTER_ACCEPT;
+            }
+        });
+
+        while (walker.nextNode()) {
+            const low = (walker.currentNode.nodeValue || '').replace(/[\s\u00a0\u202f]+/g, ' ').trim().toLowerCase();
+            const isAdd = CART_ADD_TO_CART_LABELS.has(low);
+            const isRem = !isAdd && CART_REMOVE_LABELS.has(low);
+            if (!isAdd && !isRem) continue;
+
+            const el = walker.currentNode.parentElement;
+            if (!el || !isVisibleElement(el)) continue;
+            if (el.closest('a[href*="/app/"], a[href*="/sub/"], a[href*="/bundle/"]')) continue;
+            if (isAdd) return false;
+            hasRemove = true;
+        }
+        if (hasRemove) return true;
+
+        const dd = card.querySelector('[role="combobox"], [aria-haspopup="listbox"], [aria-haspopup="menu"], select, [class*="DropDown"]');
+        return !!(dd && isVisibleElement(dd) && !isInsideOwnContainer(dd));
+    }
+
+    function extractCartItemQuantity(card) {
+        if (!card) return 1;
 
         const numInputs = card.querySelectorAll('input[type="number"]');
         for (let i = 0; i < numInputs.length; i++) {
@@ -3810,14 +3897,22 @@
 
                 if (count === 1 && singleFinal) {
                     if (!usedFinals.has(singleFinal)) {
+                        const card = findCartItemCard(container, total.row);
+                        if (!isCartItemCard(card)) break;
+
                         usedFinals.add(singleFinal);
                         const finalVal = parseFloat(singleFinal.dataset.uah2rub);
                         const finalCur = singleFinal.dataset.uah2rubCur || total.cur;
                         if (isFinite(finalVal)) {
                             const origInCur = convert(origVal, origCur, total.cur);
                             const finalInCur = convert(finalVal, finalCur, total.cur);
-                            if (isFinite(origInCur) && isFinite(finalInCur) && origInCur > finalInCur + 0.01) {
-                                let qty = extractCartItemQuantity(container, total.row);
+                            if (
+                                isFinite(origInCur) &&
+                                isFinite(finalInCur) &&
+                                (!isFinite(total.v) || finalInCur <= total.v + 0.05) &&
+                                origInCur > finalInCur + 0.01
+                            ) {
+                                let qty = extractCartItemQuantity(card);
                                 if (qty > 1 && isFinite(total.v) && finalInCur * qty > total.v + 0.05) {
                                     qty = 1;
                                 }
